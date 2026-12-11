@@ -131,9 +131,24 @@
     return t;
   }
 
-  /** 盈亏：若填写了「实际盈亏」（MT5 显示的利润）则直接使用；否则按旧版公式 (价差 × 数量 × 杠杆 − 手续费) */
+  /** 默认手续费：每手 6 美元（0.01 手扣 0.06 美元），按每条平仓记录扣一次 */
+  const COMMISSION_PER_LOT = 6;
+  /**
+   * 实际扣的手续费：
+   * 1) 填了 fee 就用填的；
+   * 2) MT5 报表导入的佣金已计入 profit（commission 字段存在），不再重复扣；
+   * 3) 其余情况（截图 OCR / 手工录入且 fee 为 0）按手数 × 每手 6 美元自动扣。
+   */
+  function effectiveFee(t) {
+    const fee = Number(t && t.fee) || 0;
+    if (fee) return fee;
+    if (t && t.commission !== undefined && t.commission !== null) return 0;
+    return round((Number(t && t.qty) || 0) * COMMISSION_PER_LOT, 2);
+  }
+
+  /** 盈亏：若填写了「实际盈亏」（MT5 显示的利润）则直接使用；否则按旧版公式 (价差 × 数量 × 杠杆 − 手续费)；手续费见 effectiveFee */
   function calcPnL(t) {
-    const fee = Number(t.fee) || 0;
+    const fee = effectiveFee(t);
     if (isNum(t.profit)) return round(Number(t.profit) - fee, 2);
     const qty = Number(t.qty) || 0, entry = Number(t.entryPrice) || 0, exit = Number(t.exitPrice) || 0;
     const lev = Number(t.leverage) || 1;
@@ -260,7 +275,7 @@
   }
   /**
    * 余额 = 初始资金 + 净入金 + 已实现净盈亏。
-   * 净盈亏用 calcPnL（含手续费；MT5 导入时库存费已计入 profit）。
+   * 净盈亏用 calcPnL（含手续费；未填手续费的按每手 6 美元默认扣除，MT5 导入时库存费已计入 profit）。
    * daily 按平仓日（北京时间）汇总，升序。
    */
   function computeAccountSummary(trades, account, now = Date.now()) {
@@ -829,7 +844,7 @@
   return {
     OLD_KEY, DATA_KEY, SUMMARY_KEY, SCHEMA, GIST_VERSION, ASSET_TYPES, DEFAULT_LEVERAGE, EMOTIONS,
     pad, round, uid, isNum, parseDate, fmtDate, normDateStr, dayKey, normSide, normSymbolKey, guessAssetType,
-    normalizeTrade, calcPnL, validateTrade, migrateOld, loadStore, saveStore, live, tradeTime, sortByTime,
+    normalizeTrade, calcPnL, effectiveFee, COMMISSION_PER_LOT, validateTrade, migrateOld, loadStore, saveStore, live, tradeTime, sortByTime,
     computeStats, filterTrades, periodRange, parseCSV, toCSV, exportCSV, EXPORT_COLS, importCSVText, importMT5ReportHTML, decodeBytes,
     groupWordsToLines, cleanOCRText, parseMT5Lines, reconcileRows, ocrRowToTrade, compareTrade, assessImport,
     mergeTrades, sameTrades, pruneTombstones, buildPayload, parsePayload, parseEnvelope,

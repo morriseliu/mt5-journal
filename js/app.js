@@ -354,7 +354,7 @@
       <div class="card-title"><h2>${esc(t.symbol)} <span class="side ${t.side === '空' ? 's' : 'b'}">${t.side === '空' ? 'sell' : 'buy'} ${esc(t.qty)}</span></h2><div class="num ${cls(t.pnl)}" style="font-size:1.4rem;font-weight:800">${money(t.pnl)}</div></div>
       <dl class="kv num">
         ${row('开仓价 → 平仓价', `${t.entryPrice} → ${t.exitPrice}`)}${row('平仓时间', t.closeTime || t.date)}${row('开仓时间', t.openTime)}
-        ${row('订单号', t.ticket)}${row('资产类型', t.assetType)}${row('杠杆', t.leverage + 'x')}${row('实际盈亏', C.isNum(t.profit) ? t.profit : '')}${row('手续费', t.fee || '')}
+        ${row('订单号', t.ticket)}${row('资产类型', t.assetType)}${row('杠杆', t.leverage + 'x')}${row('实际盈亏', C.isNum(t.profit) ? t.profit : '')}${row('手续费', C.effectiveFee(t) || '')}
         ${row('策略', t.strategy)}${row('情绪', t.emotion)}${row('标签', (t.tags || []).join(' '))}${row('来源', ({ manual: '手动', csv: 'CSV', mt5: 'MT5 报告', ocr: '截图识别' })[t.source] || t.source)}
       </dl>
       ${t.notes ? `<div class="card mt12" style="white-space:pre-wrap;font-size:.88rem">${esc(t.notes)}</div>` : ''}
