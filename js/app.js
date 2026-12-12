@@ -328,12 +328,13 @@
   }
   function tradeCard(t) {
     const tags = [t.strategy, t.emotion, ...(t.tags || [])].filter(Boolean);
+    const hasShots = Array.isArray(t.shots) && t.shots.length > 0;
     return `<div class="trade ${t.pnl > 0 ? 'w' : t.pnl < 0 ? 'l' : ''}" data-id="${esc(t.id)}">
       <div class="sym">${esc(t.symbol)} <span class="side ${t.side === '空' ? 's' : 'b'}">${t.side === '空' ? 'sell' : 'buy'} ${esc(t.qty)}</span></div>
       <div class="pnl num ${cls(t.pnl)}">${money(t.pnl)}</div>
       <div class="meta num">${esc(t.entryPrice)} → ${esc(t.exitPrice)}</div>
       <div class="meta r num">${esc((t.closeTime || t.date || '').slice(0, 16))}</div>
-      ${tags.length ? `<div class="tags">${tags.map(x => `<span class="tag">${esc(x)}</span>`).join('')}${t.notes ? '<span class="tag">📝</span>' : ''}</div>` : ''}
+      ${tags.length || t.notes || hasShots ? `<div class="tags">${tags.map(x => `<span class="tag">${esc(x)}</span>`).join('')}${t.notes ? '<span class="tag">📝</span>' : ''}${hasShots ? `<span class="tag">📷×${t.shots.length}</span>` : ''}</div>` : ''}
     </div>`;
   }
   let filterTimer;
@@ -358,16 +359,94 @@
         ${row('策略', t.strategy)}${row('情绪', t.emotion)}${row('标签', (t.tags || []).join(' '))}${row('来源', ({ manual: '手动', csv: 'CSV', mt5: 'MT5 报告', ocr: '截图识别' })[t.source] || t.source)}
       </dl>
       ${t.notes ? `<div class="card mt12" style="white-space:pre-wrap;font-size:.88rem">${esc(t.notes)}</div>` : ''}
+      <div class="mt12">
+        <div class="shot-head"><h3>交易截图</h3><span class="muted num">${(Array.isArray(t.shots) ? t.shots.length : 0)}/${C.MAX_SHOTS}</span></div>
+        <div class="shots">
+          ${(Array.isArray(t.shots) ? t.shots : []).map((s, i) => `<div class="shot-thumb" data-i="${i}" role="button" aria-label="查看截图"><img src="${esc(s)}" alt="交易截图"><button type="button" class="shot-del" data-i="${i}" aria-label="删除截图">×</button></div>`).join('')}
+          ${(Array.isArray(t.shots) ? t.shots.length : 0) < C.MAX_SHOTS ? `<button type="button" class="shot-add" id="d-shot-add">＋<span>添加截图</span></button>` : ''}
+        </div>
+        <input type="file" id="d-shot-file" accept="image/*" multiple hidden>
+        <div class="hint">${(Array.isArray(t.shots) && t.shots.length) ? '截图存在这笔订单里，会跟着同步到其它设备。点图放大，点 × 删除。' : '还没有截图。把这段交易的 K 线或 MT5 截图加进来，复盘时能直接看到当时的走势。'}</div>
+      </div>
       <div class="btn-row mt12"><button class="btn btn-danger" id="d-del">删除</button><button class="btn btn-ghost" id="d-dup">复制一笔</button><button class="btn btn-primary" id="d-edit">编辑 / 复盘</button></div>`);
     $('#d-edit').onclick = () => { closeSheet(); editTrade(id); };
     $('#d-dup').onclick = () => { closeSheet(); editTrade(id, true); };
     $('#d-del').onclick = () => { if (confirm('确定删除这条交易记录？')) { deleteTrade(id); closeSheet(); toast('已删除'); } };
+    const shotFile = $('#d-shot-file');
+    const shotAdd = $('#d-shot-add');
+    if (shotAdd && shotFile) {
+      shotAdd.onclick = () => shotFile.click();
+      shotFile.onchange = async () => { const fs = [...shotFile.files]; shotFile.value = ''; if (fs.length) await addShotsToTrade(id, fs); };
+    }
+    $$('#sheet .shot-thumb').forEach(el => {
+      el.addEventListener('click', () => { const tt = state.trades.find(x => x.id === id); if (tt && tt.shots && tt.shots[+el.dataset.i]) showShot(tt.shots[+el.dataset.i]); });
+    });
+    $$('#sheet .shot-del').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const tt = state.trades.find(x => x.id === id); if (!tt || !tt.shots) return;
+        tt.shots = tt.shots.filter((_, i) => i !== +btn.dataset.i);
+        if (!tt.shots.length) delete tt.shots;
+        tt.updatedAt = Date.now();
+        persist(); openDetail(id); toast('截图已删除');
+      });
+    });
   }
   function deleteTrade(id) {
     const i = state.trades.findIndex(x => x.id === id); if (i < 0) return;
     state.trades[i] = { id, deleted: true, updatedAt: Date.now() };
     persist();
   }
+
+  // ---------- 订单截图：存在订单里，跟数据一起同步 ----------
+  const SHOT_MAX_EDGE = 1200, SHOT_QUALITY = 0.72, SHOT_STATE_LIMIT = 4000000;
+  function drawToShot(img, sw, sh) {
+    const scale = Math.min(1, SHOT_MAX_EDGE / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return cv.toDataURL('image/jpeg', SHOT_QUALITY);
+  }
+  async function fileToShot(file) {
+    if (window.createImageBitmap) {
+      try {
+        const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        const url = drawToShot(bmp, bmp.width, bmp.height);
+        if (bmp.close) bmp.close();
+        return url;
+      } catch (e) { /* 走下面的通用路径 */ }
+    }
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { try { resolve(drawToShot(img, img.naturalWidth, img.naturalHeight)); } catch (e) { reject(e); } finally { URL.revokeObjectURL(url); } };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读取失败')); };
+      img.src = url;
+    });
+  }
+  async function addShotsToTrade(id, files) {
+    const t = state.trades.find(x => x.id === id); if (!t) return;
+    const cur = Array.isArray(t.shots) ? [...t.shots] : [];
+    const room = C.MAX_SHOTS - cur.length;
+    if (room <= 0) { toast(`一笔订单最多存 ${C.MAX_SHOTS} 张截图`); return; }
+    const picked = files.filter(f => f.type.startsWith('image/')).slice(0, room);
+    if (!picked.length) { toast('请选择图片'); return; }
+    toast('正在处理截图…');
+    try { for (const f of picked) cur.push(await fileToShot(f)); }
+    catch (e) { toast('截图处理失败：' + (e.message || e)); return; }
+    const prev = t.shots;
+    t.shots = C.sanitizeShots(cur); t.updatedAt = Date.now();
+    if (JSON.stringify(state).length > SHOT_STATE_LIMIT) {
+      if (prev) t.shots = prev; else delete t.shots;
+      toast('截图太大，存不下了：请换张小一点的图，或先删一张旧截图');
+      return;
+    }
+    persist(); openDetail(id); toast('截图已加到这笔订单');
+  }
+  function showShot(src) { const v = $('#shot-viewer'); $('#shot-viewer-img').src = src; v.hidden = false; }
+  $('#shot-viewer').addEventListener('click', () => { $('#shot-viewer').hidden = true; $('#shot-viewer-img').src = ''; });
 
   // ---------- 表单 ----------
   const toInputDT = d => d ? `${d.getFullYear()}-${C.pad(d.getMonth() + 1)}-${C.pad(d.getDate())}T${C.pad(d.getHours())}:${C.pad(d.getMinutes())}:${C.pad(d.getSeconds())}` : '';
@@ -398,7 +477,7 @@
     const old = raw.id ? state.trades.find(x => x.id === raw.id) : null;
     const t = C.normalizeTrade(raw, { source: old ? old.source : 'manual', createdAt: old ? old.createdAt : undefined });
     t.updatedAt = Date.now();
-    if (old) { t.createdAt = old.createdAt || t.createdAt; t.source = old.source || 'manual'; }
+    if (old) { t.createdAt = old.createdAt || t.createdAt; t.source = old.source || 'manual'; if (Array.isArray(old.shots)) t.shots = old.shots; }
     const errs = C.validateTrade(t);
     if (errs.length) { $('#form-alert').innerHTML = alertHTML('请检查：' + errs.join('；'), 'error'); return; }
     if (old) state.trades[state.trades.indexOf(old)] = t; else state.trades.push(t);

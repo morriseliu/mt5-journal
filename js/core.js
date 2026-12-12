@@ -25,6 +25,14 @@
   const isNum = v => v !== null && v !== '' && v !== undefined && isFinite(Number(v));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
+  // ---------- 订单截图 ----------
+  const MAX_SHOTS = 3;
+  /** 只保留本工具生成的图片（data:image/...），丢弃其它来源的字符串，避免脏数据进同步 */
+  function sanitizeShots(shots) {
+    if (!Array.isArray(shots)) return [];
+    return shots.filter(s => typeof s === 'string' && s.startsWith('data:image/')).slice(0, MAX_SHOTS);
+  }
+
   /** 统一解析日期（Safari 不认 "YYYY-MM-DD HH:mm"，所以自己解析）；返回本地时间 Date 或 null */
   function parseDate(s) {
     if (s instanceof Date) return isNaN(s) ? null : s;
@@ -127,6 +135,8 @@
     };
     if (raw.commission !== undefined) t.commission = Number(raw.commission) || 0;
     if (raw.swap !== undefined) t.swap = Number(raw.swap) || 0;
+    const shots = sanitizeShots(raw.shots);
+    if (shots.length) t.shots = shots;
     t.pnl = calcPnL(t);
     return t;
   }
@@ -845,6 +855,7 @@
     OLD_KEY, DATA_KEY, SUMMARY_KEY, SCHEMA, GIST_VERSION, ASSET_TYPES, DEFAULT_LEVERAGE, EMOTIONS,
     pad, round, uid, isNum, parseDate, fmtDate, normDateStr, dayKey, normSide, normSymbolKey, guessAssetType,
     normalizeTrade, calcPnL, effectiveFee, COMMISSION_PER_LOT, validateTrade, migrateOld, loadStore, saveStore, live, tradeTime, sortByTime,
+    sanitizeShots, MAX_SHOTS,
     computeStats, filterTrades, periodRange, parseCSV, toCSV, exportCSV, EXPORT_COLS, importCSVText, importMT5ReportHTML, decodeBytes,
     groupWordsToLines, cleanOCRText, parseMT5Lines, reconcileRows, ocrRowToTrade, compareTrade, assessImport,
     mergeTrades, sameTrades, pruneTombstones, buildPayload, parsePayload, parseEnvelope,
